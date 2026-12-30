@@ -1,7 +1,7 @@
 require 'spec_helper'
 
 RSpec.describe ShopifyLiquidTestHelper do
-  before(:all) do
+  before do
     ShopifyLiquidTestHelper.register_snippet('simple', 'Hello, {{ name }}!')
     ShopifyLiquidTestHelper.register_snippet('for_loop', 'Item: {{ item }}')
     ShopifyLiquidTestHelper.register_snippet('with_object', 'Name: {{ object.name }}')
@@ -52,6 +52,53 @@ RSpec.describe ShopifyLiquidTestHelper do
       template = "{% render 'simple' with 'Inner' as name %}{{ name }}"
       assigns = { 'name' => 'Outer' }
       expect(template).to render_liquid_template('Hello, Inner!Outer').with(assigns)
+    end
+  end
+
+  describe 'theme_dir' do
+    around do |example|
+      Dir.mktmpdir do |dir|
+        FileUtils.mkdir_p([File.join(dir, 'sections'), File.join(dir, 'snippets')])
+        @theme = dir
+        ShopifyLiquidTestHelper.theme_dir = dir
+        example.run
+      end
+    ensure
+      ShopifyLiquidTestHelper.theme_dir = '.'
+    end
+
+    def write(path, content)
+      File.write(File.join(@theme, path), content)
+    end
+
+    it 'renders a section, its snippets and none of its schema, stylesheet or javascript' do
+      write('snippets/badge.liquid', '<b>{{ text }}</b>')
+      write('sections/hero.liquid', <<~LIQUID)
+        {% assign text = section.settings.title %}{% render 'badge', text: text %}
+        {% stylesheet %}.hero { color: red }{% endstylesheet %}
+        {% javascript %}console.log('{{ raw }}'){% endjavascript %}
+        {% schema %}{ "name": "Hero" }{% endschema %}
+      LIQUID
+      assigns = { 'section' => { 'settings' => { 'title' => 'Sale' } } }
+      expect(render_liquid(parse_liquid_file('sections/hero.liquid'), assigns).strip).to eq '<b>Sale</b>'
+    end
+
+    it 'still accepts an absolute path' do
+      write('snippets/badge.liquid', 'badge')
+      expect(parse_liquid_file(File.join(@theme, 'snippets/badge.liquid'))).to render_liquid_template('badge')
+    end
+
+    it 'reads a snippet again after the file changes' do
+      write('snippets/badge.liquid', 'one')
+      expect("{% render 'badge' %}").to render_liquid_template('one')
+      write('snippets/badge.liquid', 'two')
+      expect("{% render 'badge' %}").to render_liquid_template('two')
+    end
+
+    it 'prefers a registered snippet over the file' do
+      write('snippets/badge.liquid', 'file')
+      register_snippet('badge', 'mock')
+      expect("{% render 'badge' %}").to render_liquid_template('mock')
     end
   end
 end
