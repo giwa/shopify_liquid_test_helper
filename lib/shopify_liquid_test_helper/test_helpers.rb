@@ -5,7 +5,7 @@ module ShopifyLiquidTestHelper
     end
 
     def parse_liquid_file(template_name)
-      Liquid::Template.parse(File.read(template_name))
+      ShopifyLiquidTestHelper.parse_liquid_file(template_name)
     end
 
     def render_liquid(template, assigns = {})

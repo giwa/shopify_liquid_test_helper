@@ -30,17 +30,15 @@ $ gem install shopify_liquid_test_helper
 
 ### Setup
 
-In your `spec_helper.rb` or at the beginning of your test file, require and configure the helper:
+Ruby 3.1 or later is required. In your `spec_helper.rb` or at the beginning of your test file, require the helper:
 
 ```ruby
 require 'shopify_liquid_test_helper'
-
-RSpec.configure do |config|
-  config.before(:each) do
-    ShopifyLiquidTestHelper.register_custom_tags
-  end
-end
 ```
+
+Under RSpec this registers the custom tags and filters, includes the helper methods and matchers, and clears registered snippets before each example. Register snippets in `before` or in the example itself; ones registered in `before(:all)` are cleared before the first example runs.
+
+As in Shopify, a snippet called with `render` only sees the variables you pass to it.
 
 ### Testing Liquid Templates
 
@@ -55,7 +53,7 @@ RSpec.describe "Product template" do
   end
 
   it "renders the product title" do
-    template = "{% render 'product_title' %}"
+    template = "{% render 'product_title', product: product %}"
     assigns = { 'product' => { 'title' => 'Awesome T-Shirt' } }
     result = Liquid::Template.parse(template).render(assigns)
     expect(result).to eq '<h1>Awesome T-Shirt</h1>'
@@ -68,11 +66,11 @@ end
 ```ruby
 RSpec.describe "Collection template" do
   before do
-    ShopifyLiquidTestHelper.register_snippet('product_list', '{% for product in products %}{{ product.title }}{% endfor %}')
+    ShopifyLiquidTestHelper.register_snippet('product_list', '{{ product.title }}')
   end
 
   it "renders a list of product titles" do
-    template = "{% render 'product_list' for products %}"
+    template = "{% render 'product_list' for products as product %}"
     assigns = { 'products' => [{ 'title' => 'Shirt' }, { 'title' => 'Pants' }] }
     result = Liquid::Template.parse(template).render(assigns)
     expect(result).to eq 'ShirtPants'
@@ -109,7 +107,7 @@ mkdir snippets
 <!-- snippets/product_card.liquid -->
 <div class="product-card">
   <h2>{{ product.title }}</h2>
-  <p>Price: {{ product.price | money }}</p>
+  <p>Price: {{ product.price }}</p>
 </div>
 ```
 
@@ -118,7 +116,7 @@ mkdir snippets
 ```ruby
 RSpec.describe "Product listing" do
   it "renders a product card" do
-    template = "{% render 'product_card' %}"
+    template = "{% render 'product_card', product: product %}"
     assigns = {
       'product' => {
         'title' => 'Awesome T-Shirt',
@@ -127,7 +125,7 @@ RSpec.describe "Product listing" do
     }
     result = Liquid::Template.parse(template).render(assigns)
     expect(result).to include('Awesome T-Shirt')
-    expect(result).to include('Price: $19.99')
+    expect(result).to include('Price: 1999')
   end
 end
 ```
@@ -139,14 +137,14 @@ ShopifyLiquidTestHelper will automatically load the `product_card` snippet from 
 
 ShopifyLiquidTestHelper provides functionality to mock Liquid snippets using ShopifyLiquidTestHelper.register_snippet method. This is particularly useful when testing templates that depend on other snippets.
 
-Here's a simple example of how to use `allow` for mocking:
+Here's a simple example:
 
 ```liquid
 <!-- snippets/product.liquid -->
 <div class="product">
   <h1>{{ product.title }}</h1>
   <div class="price">
-    {% render 'product_price' %}
+    {% render 'product_price', product: product %}
   </div>
   <div class="description">
     {{ product.description }}
@@ -162,42 +160,76 @@ Here's a simple example of how to use `allow` for mocking:
 
 ```ruby
 RSpec.describe 'ProductTemplate' do
-  let(:template) { ShopifyLiquidTestHelper.parse_template('snippets/product.liquid') }
+  let(:template) { ShopifyLiquidTestHelper.parse_liquid_file('snippets/product.liquid') }
   let(:product) { { 'title' => 'Test Product', 'price' => 1000 } }
 
   before do
-    # Mock the 'product_price' snippet to return a formatted price
-    ShopifyLiquidTestHelper.register_snippet('product_price', '{{ product.price | money }}')
+    # Mock the 'product_price' snippet to return only the price
+    ShopifyLiquidTestHelper.register_snippet('product_price', '{{ product.price }}')
   end
 
   it 'renders the product title and price' do
     rendered = template.render('product' => product)
     expect(rendered).to include('Test Product')
-    expect(rendered).to include('$10.00')
+    expect(rendered).to include('1000')
   end
 
   context 'when the product is on sale' do
     before do
       # Override the mock for a specific test
-      ShopifyLiquidTestHelper.register_snippet('product_price', 'On Sale: {{ product.price | money }}')
+      ShopifyLiquidTestHelper.register_snippet('product_price', 'On Sale: {{ product.price }}')
     end
 
     it 'shows the sale price' do
       rendered = template.render('product' => product)
-      expect(rendered).to include('On Sale: $10.00')
+      expect(rendered).to include('On Sale: 1000')
     end
   end
 end
+```
 
 ### Customizing the Snippets Directory
 
-If your snippets are located in a different directory, you can specify the path when initializing ShopifyLiquidTestHelper:
+If your snippets are located in a different directory, set the path:
 
 ```ruby
 ShopifyLiquidTestHelper.snippets_dir = 'path/to/your/snippets'
 ```
 
 This allows you to organize your snippets in a way that best fits your project structure.
+
+### Testing a Theme Directory
+
+Point `theme_dir` at a theme to test its files as they are. `parse_liquid_file` then resolves paths from that directory, and `render` loads snippets from its `snippets` directory. The default is the current working directory.
+
+```ruby
+ShopifyLiquidTestHelper.theme_dir = 'path/to/theme'
+```
+
+```liquid
+<!-- sections/featured_product.liquid -->
+<h2>{{ section.settings.heading }}</h2>
+{% render 'product_card', product: product %}
+{% schema %}
+{ "name": "Featured product", "settings": [{ "type": "text", "id": "heading", "label": "Heading" }] }
+{% endschema %}
+```
+
+```ruby
+RSpec.describe "Featured product section" do
+  it "renders the heading and the product card" do
+    result = render_liquid(
+      parse_liquid_file('sections/featured_product.liquid'),
+      'section' => { 'settings' => { 'heading' => 'Our pick' } },
+      'product' => { 'title' => 'Awesome T-Shirt', 'price' => 1999 }
+    )
+    expect(result).to include('<h2>Our pick</h2>')
+    expect(result).to include('Price: 1999')
+  end
+end
+```
+
+`schema`, `stylesheet` and `javascript` output nothing. Setting defaults in `schema` are not applied, so pass the settings the section needs. Other Shopify tags work only if the simulator implements them; see [Implementation Status](#implementation-status).
 
 ### Combining Registered and File-based Snippets
 
@@ -212,7 +244,7 @@ RSpec.describe "Mixed snippet sources" do
   it "renders both registered and file-based snippets" do
     template = """
       {% render 'inline_snippet' %}
-      {% render 'product_card' %}
+      {% render 'product_card', product: product %}
     """
     assigns = {
       'product' => {
@@ -223,7 +255,7 @@ RSpec.describe "Mixed snippet sources" do
     result = Liquid::Template.parse(template).render(assigns)
     expect(result).to include('This is an inline snippet')
     expect(result).to include('Cool Product')
-    expect(result).to include('Price: $24.99')
+    expect(result).to include('Price: 2499')
   end
 end
 ```
@@ -238,27 +270,32 @@ def render_template(template, assigns = {})
 end
 
 RSpec.describe "Complex template" do
+  before do
+    ShopifyLiquidTestHelper.register_snippet('header', '<header></header>')
+    ShopifyLiquidTestHelper.register_snippet('footer', '<footer></footer>')
+  end
+
   it "renders a complex structure" do
     template = """
       {% render 'header' %}
       {% for product in collection.products %}
-        {% render 'product_card' %}
+        {% render 'product_card', product: product %}
       {% endfor %}
       {% render 'footer' %}
     """
     assigns = {
       'collection' => {
         'products' => [
-          { 'title' => 'Product 1', 'price' => 19.99 },
-          { 'title' => 'Product 2', 'price' => 24.99 }
+          { 'title' => 'Product 1', 'price' => 1999 },
+          { 'title' => 'Product 2', 'price' => 2499 }
         ]
       }
     }
     result = render_template(template, assigns)
     expect(result).to include('Product 1')
     expect(result).to include('Product 2')
-    expect(result).to include('19.99')
-    expect(result).to include('24.99')
+    expect(result).to include('1999')
+    expect(result).to include('2499')
   end
 end
 ```
